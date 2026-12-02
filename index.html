@@ -225,7 +225,7 @@ h1,h2{margin:0;font-family:var(--font-display);font-weight:600;letter-spacing:.0
     <div class="card">
       <h2 id="fHead">Spielzüge</h2>
       <div class="fgrid" id="fgrid"></div>
-      <p class="hint">Punkte im Feld: grün = Tor, rot = kein Tor, gelb = 7m, orange = Foul. Position im Feld antippen zeigt die Spielzüge von dort, Spielzug antippen zeigt nur dessen Würfe.</p>
+      <p class="hint">Punkte im Feld: grün = Tor, rot = kein Tor, gelb = 7m, orange = Foul. Position im Feld antippen zeigt die Spielzüge von dort, Spielzüge antippen wählt sie ab oder wieder an, „Alle“ schaltet alle an oder aus.</p>
       <button class="btn" id="btnImg">Als Bild exportieren</button>
     </div>
     <div class="card">
@@ -379,7 +379,7 @@ const misses = shots => shots.filter(s => s.res === 'kein').length;
 
 let screen = 'pos';
 let P = null;
-let A = {half: 'all', tac: null, zone: null, team: null};
+let A = {half: 'all', sel: null, zone: null, team: null};
 let lastMsg = '', lastOk = false;
 
 function buildCourt(svg, key){
@@ -498,6 +498,21 @@ function renderTac(){
 
 function halfShots(g){ const t = A.team || g.team || 'A'; return g.shots.filter(s => shotTeam(s) === t && (A.half === 'all' || s.half === A.half)); }
 function filterTac(shots, id){ return shots.filter(s => (s.tac || null) === (id || null)); }
+function tacItems(g, base){
+  const items = activeTactics(g).concat(g.tactics.filter(t => t.archived && base.some(s => s.tac === t.id))).map(t => ({id: t.id, code: t.code, color: t.color}));
+  if(base.some(s => s.tac === SEVEN)) items.push({id: SEVEN, code: '7m', color: '#f1f5f9'});
+  if(base.some(s => !s.tac)) items.push({id: 'none', code: '–', color: '#475569'});
+  return items;
+}
+const shotKey = s => s.tac || 'none';
+function selShots(shots){ return A.sel === null ? shots : shots.filter(s => A.sel.indexOf(shotKey(s)) >= 0); }
+function selLabel(g, items){
+  if(A.sel === null) return 'Alle Spielzüge';
+  const ch = items.filter(t => A.sel.indexOf(t.id) >= 0);
+  if(!ch.length) return 'Keine Spielzüge';
+  if(ch.length === 1) return ch[0].id === 'none' ? 'Ohne Spielzug' : (ch[0].id === SEVEN ? '7-Meter' : 'Spielzug ' + ch[0].code);
+  return 'Spielzüge ' + ch.map(t => t.code).join(', ');
+}
 function zoneStats(shots){ const b = {}; FIELD_ZONES.concat(['7M']).forEach(z => b[z] = {n: 0, tor: 0, kein: 0}); shots.forEach(s => { const x = b[s.zone]; if(x){ x.n++; if(s.res === 'tor') x.tor++; else if(s.res === 'kein') x.kein++; } }); return b; }
 function renderAnalysis(){
   const g = G();
@@ -505,15 +520,15 @@ function renderAnalysis(){
   if(!A.team) A.team = g.team || 'A';
   document.querySelectorAll('#aTeam button').forEach(b => { b.innerHTML = '<i style="--c:' + teamColor(g, b.dataset.at) + '"></i>' + esc(teamName(g, b.dataset.at)); b.setAttribute('aria-pressed', String(b.dataset.at === A.team)); });
   const base = halfShots(g);
-  const tacKey = A.tac === 'none' ? null : A.tac;
-  const byTac = A.tac ? filterTac(base, tacKey) : base;
+  const items = tacItems(g, base);
+  const byTac = selShots(base);
   const byZone = A.zone ? base.filter(s => s.zone === A.zone) : base;
   const shown = A.zone ? byTac.filter(s => s.zone === A.zone) : byTac;
 
   $('#aTotal').innerHTML = shown.length + '<small>' + (shown.length === 1 ? 'Wurf' : 'Würfe') + '</small>';
   $('#aChips').innerHTML =
     (A.zone ? '<button class="filter" data-clear="zone">' + esc(ZONES[A.zone]) + '  ✕</button>' : '') +
-    (A.tac ? '<button class="filter" data-clear="tac">' + esc(tacLabel(g, tacKey)) + '  ✕</button>' : '');
+    (A.sel !== null ? '<button class="filter" data-clear="sel">' + esc(selLabel(g, items)) + '  ✕</button>' : '');
 
   const zs = zoneStats(byTac);
   const max = Math.max(1, ...FIELD_ZONES.map(z => zs[z].n));
@@ -526,18 +541,15 @@ function renderAnalysis(){
   CA.dots.innerHTML = shown.filter(s => s.zone !== '7M' && s.x != null).map(s => '<circle class="dot ' + (s.res || '') + '" cx="' + s.x + '" cy="' + s.y + '" r=".38"/>').join('');
 
   $('#fHead').textContent = A.zone ? 'Spielzüge von ' + ZONES[A.zone] : 'Spielzüge';
-  const items = activeTactics(g).concat(g.tactics.filter(t => t.archived && base.some(s => s.tac === t.id)))
-    .map(t => ({id: t.id, code: t.code, color: t.color}));
-  if(base.some(s => s.tac === SEVEN)) items.push({id: SEVEN, code: '7m', color: '#f1f5f9'});
-  if(base.some(s => !s.tac)) items.push({id: 'none', code: '–', color: '#475569'});
-  $('#fgrid').innerHTML = '<button class="fb all' + (A.tac ? '' : ' sel') + '" data-ftac=""><b>Alle</b></button>' +
+  $('#fgrid').innerHTML = '<button class="fb all' + (A.sel === null ? ' sel' : '') + '" data-ftac=""><b>Alle</b></button>' +
     items.map(t => {
       const rs = filterTac(byZone, t.id === 'none' ? null : t.id);
-      return '<button class="fb' + (rs.length ? '' : ' zero') + (A.tac === t.id ? ' sel' : '') + '" data-ftac="' + t.id + '" style="--c:' + esc(t.color) + ';--fg:' + fgFor(t.color) + '" aria-label="Spielzug ' + esc(t.code) + '"><b style="font-size:' + codeSize(26, t.code) + 'px">' + esc(t.code) + '</b></button>';
+      return '<button class="fb' + (rs.length ? '' : ' zero') + (A.sel === null || A.sel.indexOf(t.id) >= 0 ? ' sel' : '') + '" data-ftac="' + t.id + '" style="--c:' + esc(t.color) + ';--fg:' + fgFor(t.color) + '" aria-label="Spielzug ' + esc(t.code) + '"><b style="font-size:' + codeSize(26, t.code) + 'px">' + esc(t.code) + '</b></button>';
     }).join('');
 
   $('#notes').innerHTML = notes(g, base).map(t => '<li>' + esc(t) + '</li>').join('');
-  $('#btnImg').textContent = A.tac ? tacLabel(g, tacKey) + ' als Bild exportieren' : 'Alle Spielzüge als Bild exportieren';
+  $('#btnImg').textContent = A.sel === null ? 'Alle Spielzüge als Bild exportieren' : selLabel(g, items) + ' als Bild exportieren';
+  $('#btnImg').disabled = A.sel !== null && !byTac.length;
 }
 function notes(g, shots){
   if(!shots.length) return ['Noch keine Würfe erfasst.'];
@@ -554,10 +566,10 @@ function notes(g, shots){
 }
 function summaryText(){
   const g = G();
-  const shots = halfShots(g);
+  const shots = selShots(halfShots(g));
   const zs = zoneStats(shots);
   const lines = ['Wurfbild ' + gameTitle(g) + ', ' + fmtDate(g.date), 'Würfe von ' + teamName(g, A.team || 'A') + ' – ' + (A.half === 'all' ? 'Gesamt' : A.half + '. Halbzeit'),
-    plW(shots.length), '', 'Spielzüge:'];
+    plW(shots.length)].concat(A.sel === null ? [] : ['Auswahl: ' + selLabel(g, tacItems(g, halfShots(g)))], ['', 'Spielzüge:']);
   [...new Set(shots.map(s => s.tac || null))].map(id => ({id: id, rs: filterTac(shots, id)})).sort((a, b) => b.rs.length - a.rs.length).forEach(r => {
     lines.push('- ' + tacLabel(g, r.id) + ': ' + plW(r.rs.length));
   });
@@ -598,7 +610,7 @@ function render(){
 }
 function go(s){
   if(s === 'auswertung' || (s === 'pos' && screen === 'tac') || (s === 'setup' && screen === 'pos')) P = null;
-  if(s === 'auswertung' && screen !== 'auswertung'){ A.tac = null; A.zone = null; A.team = G().team || 'A'; }
+  if(s === 'auswertung' && screen !== 'auswertung'){ A.sel = null; A.zone = null; A.team = G().team || 'A'; }
   screen = s; closeModal(); render();
   if(s === 'auswertung' || s === 'setup') document.getElementById('s-' + s).scrollTop = 0;
 }
@@ -753,6 +765,7 @@ $('#fileIn').addEventListener('change', e => {
   rd.readAsText(file);
 });
 
+let expTitle = '';
 const EXP = {bg:'#0c121e', out:'#101929', floor:'#2a62a6', goal:'#1f4e88', text:'#edf1f7', muted:'#8693aa', tor:'#22c55e', kein:'#ef4444', unk:'#94a3b8'};
 const FD = '"Barlow Condensed","Arial Narrow",system-ui,sans-serif', FB = '"Barlow",system-ui,-apple-system,sans-serif';
 function drawExport(g, shots, tac){
@@ -773,7 +786,9 @@ function drawExport(g, shots, tac){
   }
   c.textAlign = 'left';
   c.fillStyle = EXP.text; c.font = '600 64px ' + FD;
-  c.fillText(tac ? 'Spielzug ' + tac.code : (A.tac === 'none' ? 'Ohne Spielzug' : 'Alle Spielzüge'), tx, 112);
+  let tfs = 64, ttxt = expTitle; c.font = '600 ' + tfs + 'px ' + FD;
+  while(tfs > 28 && c.measureText(ttxt).width > W - tx - pad){ tfs -= 2; c.font = '600 ' + tfs + 'px ' + FD; }
+  c.fillText(ttxt, tx, 112);
   c.fillStyle = EXP.muted; c.font = '500 30px ' + FB;
   c.fillText(teamName(g, A.team || 'A') + ' · ' + fmtDate(g.date) + ' · ' + (A.half === 'all' ? 'Gesamt' : A.half + '. Halbzeit'), tx, 158);
   const nT = goals(shots), nK = misses(shots), rated = nT + nK;
@@ -840,9 +855,10 @@ function roundRect(c, x, y, w, h, r){
 async function exportImage(){
   const g = G(), ebtn = $('#btnImg'), old = ebtn.textContent;
   ebtn.disabled = true; ebtn.textContent = 'Bild wird erstellt …';
-  const tacKey = A.tac === 'none' ? null : A.tac;
-  const shots = A.tac ? filterTac(halfShots(g), tacKey) : halfShots(g);
-  const tac = A.tac && A.tac !== 'none' ? (A.tac === SEVEN ? {code: '7m', color: '#f1f5f9'} : tacById(g, A.tac)) : null;
+  const items = tacItems(g, halfShots(g));
+  const shots = selShots(halfShots(g));
+  const tac = (A.sel !== null && A.sel.length === 1 && A.sel[0] !== 'none') ? (A.sel[0] === SEVEN ? {code: '7m', color: '#f1f5f9'} : tacById(g, A.sel[0])) : null;
+  expTitle = selLabel(g, items);
   try{
     if(document.fonts && document.fonts.load){
       await Promise.race([
@@ -858,7 +874,7 @@ async function exportImage(){
     blob = await new Promise(r => { try{ cv.toBlob(r, 'image/png'); }catch(e){ r(null); } });
     if(!blob){ try{ blob = dataUrlToBlob(url); }catch(e){} }
   }catch(err){ textModal('Bild-Export', summaryText(), 'Das Bild konnte hier nicht erstellt werden. Stattdessen die Zusammenfassung als Text.'); return; }
-  const name = fileBase(g) + '_' + teamName(g, A.team || 'A').replace(/[^\wäöüÄÖÜß-]+/g, '') + '_' + (tac ? 'spielzug-' + String(tac.code).replace(/[^\w-]+/g, '') : 'alle') + (A.half === 'all' ? '' : '_hz' + A.half) + '.png';
+  const name = fileBase(g) + '_' + teamName(g, A.team || 'A').replace(/[^\wäöüÄÖÜß-]+/g, '') + '_' + (tac ? 'spielzug-' + String(tac.code).replace(/[^\w-]+/g, '') : (A.sel === null ? 'alle' : 'auswahl')) + (A.half === 'all' ? '' : '_hz' + A.half) + '.png';
   openModal('<h2>' + esc(tac ? 'Spielzug ' + tac.code : 'Wurfbild') + '</h2>' +
     '<img class="exp-img" src="' + url + '" alt="Wurfbild ' + esc(tac ? 'Spielzug ' + tac.code : '') + '">' +
     '<p class="hint"><b>Am iPhone:</b> Bild lange drücken und „Zu Fotos hinzufügen“ wählen. Oder „Teilen / Sichern“ antippen und „Bild sichern“ bzw. „In Dateien sichern“ wählen.</p>' +
@@ -890,10 +906,20 @@ function updResBar(){ document.querySelectorAll('#resBar button').forEach(b => {
 $('#resBar').addEventListener('click', e => { const b = e.target.closest('[data-res]'); if(!b || !P) return; P.res = b.dataset.res; updResBar(); });
 $('#tCancel').addEventListener('click', () => { P = null; lastMsg = ''; go('pos'); });
 
-$('#aTeam').addEventListener('click', e => { const b = e.target.closest('[data-at]'); if(!b) return; A.team = b.dataset.at; A.tac = null; A.zone = null; renderAnalysis(); });
+$('#aTeam').addEventListener('click', e => { const b = e.target.closest('[data-at]'); if(!b) return; A.team = b.dataset.at; A.sel = null; A.zone = null; renderAnalysis(); });
 $('#aHalf').addEventListener('click', e => { const b = e.target.closest('button'); if(!b) return; A.half = b.dataset.ah === 'all' ? 'all' : +b.dataset.ah; renderAnalysis(); });
 $('#aChips').addEventListener('click', e => { const b = e.target.closest('[data-clear]'); if(!b) return; A[b.dataset.clear] = null; renderAnalysis(); });
-$('#fgrid').addEventListener('click', e => { const b = e.target.closest('[data-ftac]'); if(!b) return; const v = b.dataset.ftac || null; A.tac = A.tac === v ? null : v; renderAnalysis(); });
+$('#fgrid').addEventListener('click', e => {
+  const b = e.target.closest('[data-ftac]'); if(!b) return;
+  const g = G(), ids = tacItems(g, halfShots(g)).map(t => t.id), v = b.dataset.ftac;
+  if(v === ''){ A.sel = A.sel === null ? [] : null; }
+  else {
+    const cur = A.sel === null ? ids.slice() : A.sel.slice(), i = cur.indexOf(v);
+    if(i >= 0) cur.splice(i, 1); else cur.push(v);
+    A.sel = ids.every(id => cur.indexOf(id) >= 0) ? null : cur;
+  }
+  renderAnalysis();
+});
 CA.svg.addEventListener('click', e => {
   const p = toCourt(CA.svg, e.clientX, e.clientY);
   if(p.y < 0 || p.y > 20 || p.x < -10 || p.x > 10) return;
@@ -917,7 +943,7 @@ $('#colSeg').addEventListener('click', e => { const b = e.target.closest('[data-
 $('#btnNew').addEventListener('click', () => {
   const cur = G();
   const g = newGame(activeTactics(cur).map(t => ({code: t.code, color: t.color})), {cols: cur.cols, teamA: cur.teamA, colorA: cur.colorA, colorB: cur.colorB});
-  S.games[g.id] = g; S.currentId = g.id; P = null; A = {half: 'all', tac: null, zone: null, team: null}; lastMsg = '';
+  S.games[g.id] = g; S.currentId = g.id; P = null; A = {half: 'all', sel: null, zone: null, team: null}; lastMsg = '';
   touchGame(g); renderSetup();
   $('#s-setup').scrollTop = 0; const ib = $('#inB'); try{ ib.focus(); ib.select(); }catch(e){}
 });
@@ -942,7 +968,7 @@ $('#btnEnd').addEventListener('click', () => {
 });
 $('#games').addEventListener('click', e => {
   const o = e.target.closest('[data-open]');
-  if(o){ S.currentId = o.dataset.open; P = null; A = {half: 'all', tac: null, zone: null, team: null}; lastMsg = ''; saveLocal(); renderSetup(); return; }
+  if(o){ S.currentId = o.dataset.open; P = null; A = {half: 'all', sel: null, zone: null, team: null}; lastMsg = ''; saveLocal(); renderSetup(); return; }
   const d = e.target.closest('[data-del]'); if(!d) return;
   const g = S.games[d.dataset.del];
   confirmBox('Spiel löschen?', gameTitle(g) + ' mit ' + plW(g.shots.length) + ' wird gelöscht.', 'Löschen', () => {
