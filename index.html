@@ -61,6 +61,10 @@ h1,h2{margin:0;font-family:var(--font-display);font-weight:600;letter-spacing:.0
 .team-row{display:grid;grid-template-columns:56px minmax(0,1fr);gap:8px;align-items:center}
 .seg i{display:inline-block;width:12px;height:12px;border-radius:50%;background:var(--c);margin-right:7px;vertical-align:0}
 .court-wrap{position:relative;flex:1 1 auto;min-height:0}
+.run{position:absolute;left:8px;right:8px;top:8px;z-index:3;pointer-events:none;text-align:center;padding:10px 12px;border-radius:14px;background:#dc2626;color:#fff;box-shadow:0 6px 20px rgba(0,0,0,.45);border:2px solid #fecaca;animation:runpop .25s ease-out}
+.run b{display:block;font-family:var(--font-display);font-size:30px;font-weight:700;letter-spacing:.02em;line-height:1.1}
+.run span{display:block;font-size:15px;font-weight:600;opacity:.95}
+@keyframes runpop{from{transform:scale(.9);opacity:0}to{transform:scale(1);opacity:1}}
 .court-wrap svg{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
 .last{color:var(--muted);font-size:15px;min-height:20px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .last.ok{color:var(--text)}
@@ -192,7 +196,7 @@ h1,h2{margin:0;font-family:var(--font-display);font-weight:600;letter-spacing:.0
     <button class="menu-btn" id="menuBtn" aria-label="Menü"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button>
   </div>
   <div class="teams" id="teams" aria-label="Werfendes Team"><button data-team="A"></button><button data-team="B"></button></div>
-  <div class="court-wrap"><svg id="courtE" role="img" aria-label="Spielfeld: Wurfposition antippen"></svg></div>
+  <div class="court-wrap"><svg id="courtE" role="img" aria-label="Spielfeld: Wurfposition antippen"></svg><div class="run" id="runBanner" role="status" hidden></div></div>
   <div class="last" id="last"></div>
   <button class="big-btn undo-full" id="undoBtn">Rückgängig</button>
 </main>
@@ -258,6 +262,14 @@ h1,h2{margin:0;font-family:var(--font-display);font-weight:600;letter-spacing:.0
       <p class="hint">Am Griff ⠿ festhalten und ziehen, um die Reihenfolge zu ändern. So stehen die Buttons im Spiel. Farbfeld antippen ändert die Farbe. Erlaubt sind Zahlen, Buchstaben und Sonderzeichen, bis zu 5 Zeichen.</p>
       <span class="lbl">Spalten auf dem Spielzug-Screen</span>
       <div class="seg cols" id="colSeg" aria-label="Spalten"><button data-cols="1">1</button><button data-cols="2">2</button><button data-cols="3">3</button><button data-cols="4">4</button><button data-cols="5">5</button></div>
+      <span class="lbl">Lauf-Meldung ab so vielen Toren in Folge</span>
+      <div class="seg" id="runSeg" aria-label="Lauf-Meldung"><button data-run="3">3</button><button data-run="4">4</button><button data-run="5">5</button><button data-run="6">6</button></div>
+      <p class="hint">Erzielt ein Team so viele Tore hintereinander, ohne dass der Gegner trifft, erscheint kurz eine rote Meldung „Teamname Lauf“. 7m zählen als Tore.</p>
+    </div>
+    <div class="card">
+      <h2>Einstellungen sichern</h2>
+      <p class="hint">Spielzüge, Farben, Spalten und Lauf-Schwelle als Datei oder Text sichern und auf einem anderen Gerät, unter einer neuen Adresse oder nach einem Update wieder laden.</p>
+      <button class="btn" id="btnSettings">Einstellungen sichern / laden</button>
     </div>
     <div class="card">
       <h2>Spiele</h2>
@@ -340,7 +352,7 @@ const SEP_PATH = (function(){
 function makeTactics(list){ return list.map((t, i) => ({id: uid(), code: t.code != null ? t.code : t, color: t.color || PALETTE[i % PALETTE.length]})); }
 function newGame(tactics, opts){
   opts = opts || {};
-  return {id: uid(), ordered: true, teamA: opts.teamA || 'Team AUT', teamB: 'Team B', colorA: opts.colorA || '#ef4444', colorB: opts.colorB || '#3b82f6', team: 'A', cols: opts.cols || 2, date: todayISO(), tactics: makeTactics(tactics || DEFAULT_TACTICS), shots: [], seq: 0, half: 1, createdAt: Date.now(), updatedAt: 0};
+  return {id: uid(), ordered: true, teamA: opts.teamA || 'Team AUT', teamB: 'Team B', colorA: opts.colorA || '#ef4444', colorB: opts.colorB || '#3b82f6', team: 'A', cols: opts.cols || 2, runN: opts.runN || 3, date: todayISO(), tactics: makeTactics(tactics || DEFAULT_TACTICS), shots: [], seq: 0, half: 1, createdAt: Date.now(), updatedAt: 0};
 }
 function loadState(){
   try{ const raw = localStorage.getItem(LS_KEY); if(raw){ const s = JSON.parse(raw); if(s && s.games) return s; } }catch(e){}
@@ -381,6 +393,19 @@ let screen = 'pos';
 let P = null;
 let A = {half: 'all', sel: null, zone: null, team: null};
 let lastMsg = '', lastOk = false;
+let runMsg = null, runTimer = null;
+const isGoal = s => s.res === 'tor' || s.res === 'sieben';
+function runInfo(g){
+  const gs = g.shots.filter(isGoal).sort((a, b) => (a.n || 0) - (b.n || 0));
+  if(!gs.length) return null;
+  const t = shotTeam(gs[gs.length - 1]); let n = 0;
+  for(let i = gs.length - 1; i >= 0 && shotTeam(gs[i]) === t; i--) n++;
+  return {team: t, n: n};
+}
+function setRun(ri){
+  clearTimeout(runTimer); runTimer = null; runMsg = ri;
+  if(ri) runTimer = setTimeout(() => { runMsg = null; if(screen === 'pos') renderPos(); }, 5000);
+}
 
 function buildCourt(svg, key){
   svg.setAttribute('viewBox', VB.x + ' ' + VB.y + ' ' + VB.w + ' ' + VB.h);
@@ -450,6 +475,8 @@ function save(tac){
   g.seq = (g.seq || 0) + 1;
   const s = {id: uid(), n: g.seq, team: P.team || 'A', half: g.half || 1, x: P.x, y: P.y, zone: P.zone, res: P.res, tac: tac, ts: Date.now()};
   g.shots.push(s);
+  const ri = isGoal(s) ? runInfo(g) : null;
+  setRun(ri && ri.team === shotTeam(s) && ri.n >= (g.runN || 3) ? ri : null);
   lastMsg = shotText(g, s); lastOk = true;
   P = null;
   touchGame(g);
@@ -463,6 +490,7 @@ function undo(){
   const last = g.shots.reduce((a, b) => (b.ts || 0) > (a.ts || 0) ? b : a);
   g.shots.splice(g.shots.indexOf(last), 1);
   lastMsg = 'Entfernt: ' + shotText(g, last); lastOk = false;
+  if(runMsg){ const ri = runInfo(g); if(ri && ri.team === runMsg.team && ri.n >= (g.runN || 3)) runMsg.n = ri.n; else setRun(null); }
   touchGame(g); renderPos();
 }
 
@@ -471,6 +499,9 @@ function renderPos(){
   $('#ctx').innerHTML = '<b>' + (g.ended ? 'Beendet' : (g.half || 1) + '. Halbzeit') + '</b> · ' + plW(g.shots.length);
   $('#teams').classList.toggle('ready', !!P);
   document.querySelectorAll('#teams button').forEach(b => { b.classList.remove('hit', 'miss'); b.textContent = teamName(g, b.dataset.team); b.style.cssText = colorStyle(teamColor(g, b.dataset.team)); b.disabled = !P; });
+  const rb = $('#runBanner');
+  if(runMsg && !P){ rb.hidden = false; rb.innerHTML = '<b>' + esc(teamName(g, runMsg.team)) + ' Lauf</b><span>' + runMsg.n + ':0-Lauf</span>'; }
+  else rb.hidden = true;
   const l = $('#last');
   l.textContent = P ? P.zone + ' · ' + ZONES[P.zone] + ' – Team: 1× Tor, 2× kein Tor'
     : (g.ended ? 'Spiel beendet – neues Spiel: Menü → Teams & Spielzüge' : (lastMsg || 'Position antippen, dann Team: 1× Tor, 2× kein Tor'));
@@ -596,6 +627,7 @@ function renderSetup(){
     '<input class="in te-code" value="' + esc(t.code) + '" maxlength="5" autocapitalize="characters" autocorrect="off" spellcheck="false" aria-label="Kürzel">' +
     '<button class="ib del" data-act="del" aria-label="Spielzug ' + esc(t.code) + ' löschen">' + ICON_X + '</button></li>').join('') ||
     '<li class="hint">Noch keine Spielzüge – unten einen hinzufügen.</li>';
+  document.querySelectorAll('#runSeg button').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.run === (g.runN || 3))));
   document.querySelectorAll('#colSeg button').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.cols === (g.cols || 2))));
   $('#games').innerHTML = sortGames(liveGames()).map(x =>
     '<li class="gl' + (x.id === g.id ? ' cur' : '') + '"><button class="gl-main" data-open="' + x.id + '"><b>' + esc(gameTitle(x)) + '</b>' +
@@ -713,6 +745,51 @@ async function offerFile(name, data, fallbackTitle, mime, btn){
   if(r === 'failed'){ textModal(fallbackTitle, String(data).replace(/^\uFEFF/, ''), 'Speichern als Datei ist hier nicht möglich. Mit „Kopieren“ den Text übernehmen und z. B. in Notizen oder Mail einfügen.'); return; }
   closeModal();
 }
+function settingsOf(g){
+  return {app: 'wurfbild-settings', version: 1, exported: new Date().toISOString(), teamA: g.teamA || 'Team AUT', colorA: g.colorA, colorB: g.colorB, cols: g.cols || 2, runN: g.runN || 3,
+    tactics: activeTactics(g).map(t => ({code: t.code, color: t.color}))};
+}
+function settingsText(){ return JSON.stringify(settingsOf(G()), null, 1); }
+function applySettings(d){
+  const g = G();
+  if(!d || d.app !== 'wurfbild-settings' || !Array.isArray(d.tactics)) return false;
+  if(typeof d.teamA === 'string' && d.teamA.trim()) g.teamA = d.teamA.trim().slice(0, 24);
+  if(/^#[0-9a-fA-F]{6}$/.test(d.colorA || '')) g.colorA = d.colorA;
+  if(/^#[0-9a-fA-F]{6}$/.test(d.colorB || '')) g.colorB = d.colorB;
+  if(d.cols >= 1 && d.cols <= 5) g.cols = Math.round(d.cols);
+  if(d.runN >= 3 && d.runN <= 6) g.runN = Math.round(d.runN);
+  const old = activeTactics(g), used = new Set(), next = [];
+  d.tactics.forEach((t, i) => {
+    const code = String(t && t.code != null ? t.code : '').trim().slice(0, 5); if(!code) return;
+    const key = code.toLowerCase(); if(used.has(key)) return; used.add(key);
+    const color = /^#[0-9a-fA-F]{6}$/.test((t && t.color) || '') ? t.color : PALETTE[i % PALETTE.length];
+    const m = old.find(o => String(o.code).toLowerCase() === key);
+    if(m){ m.code = code; m.color = color; next.push(m); } else next.push({id: uid(), code: code, color: color});
+  });
+  const keep = old.filter(o => next.indexOf(o) < 0 && g.shots.some(s => s.tac === o.id)).map(o => { o.archived = true; return o; });
+  g.tactics = next.concat(keep, g.tactics.filter(t => t.archived && keep.indexOf(t) < 0));
+  touchGame(g);
+  return true;
+}
+function importAny(text){
+  try{ const d = JSON.parse(text); if(d && d.app === 'wurfbild-settings') return applySettings(d) ? 'settings' : -1; }catch(e){}
+  return importGames(text);
+}
+function openSettings(){
+  openModal('<h2>Einstellungen</h2><p class="hint">Gesichert werden Spielzüge (Kürzel, Farben, Reihenfolge), Spaltenzahl, Lauf-Schwelle, dein Teamname und beide Teamfarben. Nicht dabei: Spiele und Gegnername.</p>' +
+    '<button class="m-btn tall" data-act="s-file">Als Datei sichern<small>Teilen-Men\u00fc: \u201eIn Dateien sichern\u201c, AirDrop \u2026</small></button>' +
+    '<button class="m-btn tall" data-act="s-text">Als Text kopieren<small>Funktioniert immer</small></button>' +
+    '<button class="m-btn tall" data-act="s-load">Aus Datei laden<small>Einstellungsdatei ausw\u00e4hlen</small></button>' +
+    '<button class="m-btn tall" data-act="s-paste">Aus Text einf\u00fcgen<small>Kopierten Text hier einf\u00fcgen</small></button>' +
+    '<div class="m-foot"><button class="btn" data-act="close">Schlie\u00dfen</button></div>',
+    b => {
+      const a = b.dataset.act;
+      if(a === 's-file') offerFile('wurfbild_einstellungen_' + todayISO() + '.json', settingsText(), 'Einstellungen', 'application/json');
+      else if(a === 's-text') textModal('Einstellungen (Text)', settingsText(), 'Alles kopieren und sicher ablegen. Sp\u00e4ter \u00fcber \u201eAus Text einf\u00fcgen\u201c laden.');
+      else if(a === 's-load'){ const f = $('#fileIn'); f.value = ''; f.click(); }
+      else if(a === 's-paste') openPaste();
+    });
+}
 function backupText(){ return JSON.stringify({app: 'wurfbild-iphone', version: 1, exported: new Date().toISOString(), games: liveGames()}, null, 1); }
 function openData(){
   const g = G();
@@ -736,7 +813,7 @@ function openData(){
 }
 function openPaste(){
   openModal('<h2>Sicherung einfügen</h2><p class="hint">Den kopierten Sicherungstext hier einfügen und „Laden“ antippen.</p><textarea class="ta" id="pasteTa" placeholder="Sicherungstext einfügen"></textarea><div class="m-foot"><button class="btn" data-act="close">Abbrechen</button><button class="btn primary" data-act="load">Laden</button></div>',
-    b => { if(b.dataset.act === 'load'){ const v = ($('#pasteTa').value || '').trim(); if(!v) return; const n = importGames(v); closeModal(); showImport(n); } });
+    b => { if(b.dataset.act === 'load'){ const v = ($('#pasteTa').value || '').trim(); if(!v) return; const n = importAny(v); closeModal(); showImport(n); } });
 }
 function importGames(text){
   let n = 0;
@@ -755,13 +832,14 @@ function importGames(text){
   return n;
 }
 function showImport(n){
-  if(n < 0) openModal('<h2>Nicht lesbar</h2><p>Das ist keine Wurfbild-Sicherung. Bitte eine über „Sicherung aller Spiele“ gespeicherte Datei oder den kopierten Sicherungstext verwenden.</p><div class="m-foot"><button class="btn" data-act="close">OK</button></div>');
+  if(n === 'settings'){ openModal('<h2>Einstellungen geladen</h2><p>Spielz\u00fcge, Farben, Spalten und Lauf-Schwelle wurden \u00fcbernommen. Neue Spiele nutzen sie ebenfalls.</p><div class="m-foot"><button class="btn" data-act="close">OK</button></div>'); renderSetup(); return; }
+  if(n < 0) openModal('<h2>Nicht lesbar</h2><p>Das ist keine Wurfbild-Sicherung. Bitte eine über „Sicherung aller Spiele“ oder „Einstellungen sichern“ gespeicherte Datei oder den kopierten Text verwenden.</p><div class="m-foot"><button class="btn" data-act="close">OK</button></div>');
   else openModal('<h2>Sicherung geladen</h2><p>' + (n ? (n === 1 ? '1 Spiel' : n + ' Spiele') + ' übernommen.' : 'Alle Spiele aus der Sicherung waren schon aktuell vorhanden.') + '</p><div class="m-foot"><button class="btn" data-act="close">OK</button></div>');
 }
 $('#fileIn').addEventListener('change', e => {
   const file = e.target.files && e.target.files[0]; if(!file) return;
   const rd = new FileReader();
-  rd.onload = () => showImport(importGames(String(rd.result)));
+  rd.onload = () => showImport(importAny(String(rd.result)));
   rd.readAsText(file);
 });
 
@@ -939,10 +1017,12 @@ $('#inA').addEventListener('change', renderSetup);
 $('#inB').addEventListener('change', renderSetup);
 $('#swA').addEventListener('click', () => { const g = G(); pickColor('Farbe für ' + teamName(g, 'A'), teamColor(g, 'A'), c => { g.colorA = c; }); });
 $('#swB').addEventListener('click', () => { const g = G(); pickColor('Farbe für ' + teamName(g, 'B'), teamColor(g, 'B'), c => { g.colorB = c; }); });
+$('#btnSettings').addEventListener('click', openSettings);
+$('#runSeg').addEventListener('click', e => { const b = e.target.closest('[data-run]'); if(!b) return; const g = G(); g.runN = +b.dataset.run; touchGame(g); renderSetup(); });
 $('#colSeg').addEventListener('click', e => { const b = e.target.closest('[data-cols]'); if(!b) return; const g = G(); g.cols = +b.dataset.cols; touchGame(g); renderSetup(); });
 $('#btnNew').addEventListener('click', () => {
   const cur = G();
-  const g = newGame(activeTactics(cur).map(t => ({code: t.code, color: t.color})), {cols: cur.cols, teamA: cur.teamA, colorA: cur.colorA, colorB: cur.colorB});
+  const g = newGame(activeTactics(cur).map(t => ({code: t.code, color: t.color})), {cols: cur.cols, runN: cur.runN, teamA: cur.teamA, colorA: cur.colorA, colorB: cur.colorB});
   S.games[g.id] = g; S.currentId = g.id; P = null; A = {half: 'all', sel: null, zone: null, team: null}; lastMsg = '';
   touchGame(g); renderSetup();
   $('#s-setup').scrollTop = 0; const ib = $('#inB'); try{ ib.focus(); ib.select(); }catch(e){}
